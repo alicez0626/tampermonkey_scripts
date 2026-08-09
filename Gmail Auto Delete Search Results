@@ -1,0 +1,404 @@
+
+// ==UserScript==
+// @name         Gmail Auto Delete Search Results
+// @version      2.2
+// @description  Repeatedly select all visible Gmail search results and delete them.
+// @match        https://mail.google.com/mail/u/*
+// @run-at       document-idle
+// @grant        none
+// ==/UserScript==
+
+(function () {
+    'use strict';
+
+    const WAIT_AFTER_SELECT = 1000;
+    const WAIT_AFTER_DELETE = 2000;
+
+    let running = false;
+    let batchCount = 0;
+
+    const sleep = ms =>
+        new Promise(resolve => setTimeout(resolve, ms));
+
+    // --------------------------------------------------
+    // Wait for an element to appear
+    // --------------------------------------------------
+
+    async function waitForSelector(selector, timeout = 10000) {
+        const start = Date.now();
+
+        while (
+            Date.now() - start < timeout &&
+            running
+        ) {
+            const element = document.querySelector(selector);
+
+            if (element) {
+                return element;
+            }
+
+            await sleep(250);
+        }
+
+        return null;
+    }
+
+    // --------------------------------------------------
+    // Click using mouse events
+    // --------------------------------------------------
+
+    function realClick(element) {
+        element.dispatchEvent(
+            new MouseEvent('mousedown', {
+                bubbles: true,
+                cancelable: true,
+                view: window
+            })
+        );
+
+        element.dispatchEvent(
+            new MouseEvent('mouseup', {
+                bubbles: true,
+                cancelable: true,
+                view: window
+            })
+        );
+
+        element.dispatchEvent(
+            new MouseEvent('click', {
+                bubbles: true,
+                cancelable: true,
+                view: window
+            })
+        );
+    }
+
+    // --------------------------------------------------
+    // Delete one batch
+    // --------------------------------------------------
+
+    async function deleteOneBatch() {
+
+        // Find Gmail's Select component.
+        const selectButton = await waitForSelector(
+            'div[role="button"][aria-label="Select"]'
+        );
+
+        if (!selectButton) {
+            return false;
+        }
+
+        // Find the actual checkbox inside Select.
+        const checkbox = selectButton.querySelector(
+            '[role="checkbox"]'
+        );
+
+        if (!checkbox) {
+            console.log('❌ Select checkbox not found');
+            return false;
+        }
+
+        console.log(
+            `☑️ Selecting batch ${batchCount + 1}...`
+        );
+
+        realClick(checkbox);
+
+        await sleep(WAIT_AFTER_SELECT);
+
+        if (!running) {
+            return false;
+        }
+
+        // Find Gmail's Delete button.
+        // This matches the exact element you inspected.
+        const deleteButton = await waitForSelector(
+            'div[role="button"][act="10"][aria-label="Delete"]'
+        );
+
+        if (!deleteButton) {
+            console.log('❌ Delete button not found');
+            return false;
+        }
+
+        console.log(
+            `🗑️ Deleting batch ${batchCount + 1}...`
+        );
+
+        realClick(deleteButton);
+
+        await sleep(WAIT_AFTER_DELETE);
+
+        batchCount++;
+
+        console.log(
+            `✅ Batch ${batchCount} deleted`
+        );
+
+        return true;
+    }
+
+    // --------------------------------------------------
+    // Main loop
+    // --------------------------------------------------
+
+    async function start() {
+
+        if (running) {
+            return;
+        }
+
+        running = true;
+        batchCount = 0;
+
+        updateStatus('Running...');
+        setButtons(true);
+
+        console.log('🚀 Gmail auto-delete started');
+
+        while (running) {
+
+            updateStatus(
+                `Deleting batch ${batchCount + 1}...`
+            );
+
+            const success = await deleteOneBatch();
+
+            if (!success) {
+
+                if (running) {
+                    updateStatus(
+                        `Finished — ${batchCount} batch(es)`
+                    );
+
+                    console.log(
+                        '🏁 No more messages found.'
+                    );
+                }
+
+                running = false;
+                setButtons(false);
+
+                break;
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // Stop
+    // --------------------------------------------------
+
+    function stop() {
+
+        running = false;
+
+        updateStatus(
+            `Stopped — ${batchCount} batch(es)`
+        );
+
+        setButtons(false);
+
+        console.log(
+            '🛑 Gmail auto-delete stopped'
+        );
+    }
+
+    // --------------------------------------------------
+    // Create an element
+    // --------------------------------------------------
+
+    function makeElement(tag, text) {
+
+        const element = document.createElement(tag);
+
+        if (text !== undefined) {
+            element.textContent = text;
+        }
+
+        return element;
+    }
+
+    // --------------------------------------------------
+    // Control panel
+    // --------------------------------------------------
+
+    function createPanel() {
+
+        if (
+            document.getElementById(
+                'gmail-auto-delete-panel'
+            )
+        ) {
+            return;
+        }
+
+        const panel = makeElement('div');
+
+        panel.id = 'gmail-auto-delete-panel';
+
+        panel.style.cssText = `
+            position: fixed;
+            right: 20px;
+            bottom: 20px;
+            z-index: 2147483647;
+            width: 240px;
+            padding: 16px;
+            background: white;
+            color: #222;
+            border: 1px solid #ccc;
+            border-radius: 10px;
+            box-shadow: 0 4px 15px rgba(0,0,0,.25);
+            font-family: Arial, sans-serif;
+        `;
+
+        // Title
+        const title = makeElement(
+            'div',
+            'Gmail Auto Delete'
+        );
+
+        title.style.cssText = `
+            font-size: 16px;
+            font-weight: bold;
+            margin-bottom: 10px;
+        `;
+
+        // Status
+        const status = makeElement(
+            'div',
+            'Ready'
+        );
+
+        status.id =
+            'gmail-auto-delete-status';
+
+        status.style.cssText = `
+            font-size: 13px;
+            margin-bottom: 12px;
+        `;
+
+        // Start button
+        const startButton = makeElement(
+            'button',
+            '▶ Start'
+        );
+
+        startButton.id =
+            'gmail-auto-delete-start';
+
+        startButton.style.cssText = `
+            padding: 8px 14px;
+            margin-right: 6px;
+            background: #188038;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+        `;
+
+        // Stop button
+        const stopButton = makeElement(
+            'button',
+            '■ Stop'
+        );
+
+        stopButton.id =
+            'gmail-auto-delete-stop';
+
+        stopButton.disabled = true;
+
+        stopButton.style.cssText = `
+            padding: 8px 14px;
+            background: #d93025;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+            opacity: 0.5;
+        `;
+
+        // Assemble panel without innerHTML.
+        panel.appendChild(title);
+        panel.appendChild(status);
+        panel.appendChild(startButton);
+        panel.appendChild(stopButton);
+
+        document.body.appendChild(panel);
+
+        startButton.addEventListener(
+            'click',
+            start
+        );
+
+        stopButton.addEventListener(
+            'click',
+            stop
+        );
+    }
+
+    // --------------------------------------------------
+    // Update status
+    // --------------------------------------------------
+
+    function updateStatus(text) {
+
+        const status =
+            document.getElementById(
+                'gmail-auto-delete-status'
+            );
+
+        if (status) {
+            status.textContent = text;
+        }
+    }
+
+    // --------------------------------------------------
+    // Update button states
+    // --------------------------------------------------
+
+    function setButtons(isRunning) {
+
+        const startButton =
+            document.getElementById(
+                'gmail-auto-delete-start'
+            );
+
+        const stopButton =
+            document.getElementById(
+                'gmail-auto-delete-stop'
+            );
+
+        if (!startButton || !stopButton) {
+            return;
+        }
+
+        startButton.disabled = isRunning;
+        stopButton.disabled = !isRunning;
+
+        startButton.style.opacity =
+            isRunning ? '0.5' : '1';
+
+        stopButton.style.opacity =
+            isRunning ? '1' : '0.5';
+    }
+
+    // --------------------------------------------------
+    // Initialize
+    // --------------------------------------------------
+
+    function init() {
+
+        if (!document.body) {
+            setTimeout(init, 500);
+            return;
+        }
+
+        createPanel();
+        setButtons(false);
+    }
+
+    init();
+
+})();
